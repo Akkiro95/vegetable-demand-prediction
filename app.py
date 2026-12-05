@@ -39,7 +39,7 @@ VEGETABLE_CATALOG_20 = [
 
 # --- SESSION STATE ---
 if "theme_mode" not in st.session_state:
-    st.session_state.theme_mode = "Light"  # Default: Light Mode (pwedeng i-toggle sa Dark Mode)
+    st.session_state.theme_mode = "Light"
 if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
 if "current_user" not in st.session_state:
@@ -63,27 +63,27 @@ def apply_theme_css(mode: str) -> str:
                     color: #f1f5f9;
                 }
                 .main .block-container {
-                    padding-top: 1.5rem;
+                    padding-top: 1.3rem;
                     padding-bottom: 2.5rem;
                 }
                 .app-header {
                     background: linear-gradient(135deg, #0f291e 0%, #14532d 55%, #0f172a 100%);
                     color: #ffffff;
-                    padding: 1.3rem 1.6rem;
+                    padding: 1.25rem 1.5rem;
                     border-radius: 14px;
                     border: 1px solid #1e293b;
-                    margin-bottom: 1.25rem;
+                    margin-bottom: 1.2rem;
                     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
                 }
                 .app-header h1 {
-                    margin: 0 0 0.3rem 0;
-                    font-size: 1.65rem;
+                    margin: 0 0 0.25rem 0;
+                    font-size: 1.6rem;
                     font-weight: 700;
                     color: #ffffff;
                 }
                 .app-header p {
                     margin: 0;
-                    font-size: 0.95rem;
+                    font-size: 0.92rem;
                     color: #bbf7d0;
                 }
                 div[data-testid="stMetric"] {
@@ -91,7 +91,7 @@ def apply_theme_css(mode: str) -> str:
                     border: 1px solid #1e293b;
                     border-left: 4px solid #22c55e;
                     border-radius: 10px;
-                    padding: 0.9rem 1rem;
+                    padding: 0.85rem 1rem;
                     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
                 }
                 div[data-testid="stMetric"] label,
@@ -100,12 +100,24 @@ def apply_theme_css(mode: str) -> str:
                 }
                 div[data-testid="stMetric"] div[data-testid="stMetricValue"] {
                     color: #ffffff;
-                    font-size: 1.65rem;
+                    font-size: 1.6rem;
                     font-weight: 700;
                 }
                 [data-testid="stSidebar"] {
                     background-color: #090d16;
                     border-right: 1px solid #1e293b;
+                }
+                div[data-testid="stSegmentedControl"] > div {
+                    background-color: #0f172a;
+                    border: 1px solid #334155;
+                    border-radius: 8px;
+                    padding: 2px;
+                }
+                div[data-testid="stSegmentedControl"] button {
+                    font-size: 0.82rem !important;
+                    padding: 0.2rem 0.65rem !important;
+                    min-height: 1.8rem !important;
+                    border-radius: 6px !important;
                 }
             </style>
             """,
@@ -121,27 +133,27 @@ def apply_theme_css(mode: str) -> str:
                 color: #0f172a;
             }
             .main .block-container {
-                padding-top: 1.5rem;
+                padding-top: 1.3rem;
                 padding-bottom: 2.5rem;
             }
             .app-header {
                 background: linear-gradient(135deg, #166534 0%, #15803d 60%, #16a34a 100%);
                 color: #ffffff;
-                padding: 1.3rem 1.6rem;
+                padding: 1.25rem 1.5rem;
                 border-radius: 14px;
                 border: 1px solid #bbf7d0;
-                margin-bottom: 1.25rem;
+                margin-bottom: 1.2rem;
                 box-shadow: 0 4px 14px rgba(21, 128, 61, 0.16);
             }
             .app-header h1 {
-                margin: 0 0 0.3rem 0;
-                font-size: 1.65rem;
+                margin: 0 0 0.25rem 0;
+                font-size: 1.6rem;
                 font-weight: 700;
                 color: #ffffff;
             }
             .app-header p {
                 margin: 0;
-                font-size: 0.95rem;
+                font-size: 0.92rem;
                 color: #f0fdf4;
             }
             div[data-testid="stMetric"] {
@@ -149,7 +161,7 @@ def apply_theme_css(mode: str) -> str:
                 border: 1px solid #cbd5e1;
                 border-left: 4px solid #16a34a;
                 border-radius: 10px;
-                padding: 0.9rem 1rem;
+                padding: 0.85rem 1rem;
                 box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
             }
             div[data-testid="stMetric"] label,
@@ -158,18 +170,59 @@ def apply_theme_css(mode: str) -> str:
             }
             div[data-testid="stMetric"] div[data-testid="stMetricValue"] {
                 color: #0f172a;
-                font-size: 1.65rem;
+                font-size: 1.6rem;
                 font-weight: 700;
             }
             [data-testid="stSidebar"] {
                 background-color: #f8fafc;
                 border-right: 1px solid #e2e8f0;
             }
+            div[data-testid="stSegmentedControl"] > div {
+                background-color: #f1f5f9;
+                border: 1px solid #cbd5e1;
+                border-radius: 8px;
+                padding: 2px;
+            }
+            div[data-testid="stSegmentedControl"] button {
+                font-size: 0.82rem !important;
+                padding: 0.2rem 0.65rem !important;
+                min-height: 1.8rem !important;
+                border-radius: 6px !important;
+            }
         </style>
         """,
         unsafe_allow_html=True,
     )
     return "default"
+
+
+def render_theme_switcher(key_prefix: str) -> None:
+    options = ["☀️ Light", "🌙 Dark"]
+    current_opt = "🌙 Dark" if st.session_state.theme_mode == "Dark" else "☀️ Light"
+    if hasattr(st, "segmented_control"):
+        selected = st.segmented_control(
+            "Theme",
+            options=options,
+            default=current_opt,
+            selection_mode="single",
+            label_visibility="collapsed",
+            key=f"seg_theme_{key_prefix}",
+        )
+        if selected and selected != current_opt:
+            st.session_state.theme_mode = "Dark" if "Dark" in selected else "Light"
+            st.rerun()
+    else:
+        choice = st.radio(
+            "Theme",
+            options=["Light", "Dark"],
+            index=1 if st.session_state.theme_mode == "Dark" else 0,
+            horizontal=True,
+            label_visibility="collapsed",
+            key=f"rad_theme_{key_prefix}",
+        )
+        if choice != st.session_state.theme_mode:
+            st.session_state.theme_mode = choice
+            st.rerun()
 
 
 mpl_style = apply_theme_css(st.session_state.theme_mode)
@@ -180,7 +233,7 @@ def generate_hundred_thousand_rows_df(seed: int = 42, n_weeks: int = 5000) -> pd
     rng = np.random.default_rng(seed)
     base_vegs = [item["Vegetable"] for item in VEGETABLE_CATALOG_20[:20]]
     n_vegs = len(base_vegs)
-    total_rows = n_vegs * n_weeks  # 20 * 5000 = 100,000 rows
+    total_rows = n_vegs * n_weeks
 
     veg_col = np.repeat(base_vegs, n_weeks)
     week_col = np.tile(np.arange(1, n_weeks + 1, dtype=np.int32), n_vegs)
@@ -355,12 +408,9 @@ def compute_predictions(df: pd.DataFrame) -> pd.DataFrame:
 # 1. LOGIN & REGISTRATION PAGE
 # =========================================================
 if not st.session_state.logged_in:
-    top_col1, top_col2 = st.columns([8, 2])
-    with top_col2:
-        next_mode_login = "Dark Mode" if st.session_state.theme_mode == "Light" else "Light Mode"
-        if st.button(f"Switch to {next_mode_login}", use_container_width=True):
-            st.session_state.theme_mode = "Dark" if st.session_state.theme_mode == "Light" else "Light"
-            st.rerun()
+    _, right_col = st.columns([8.5, 1.5])
+    with right_col:
+        render_theme_switcher("login")
 
     render_banner(
         "Vegetable Inventory Stock Management & Demand Prediction System",
@@ -421,10 +471,7 @@ user = st.session_state.current_user
 
 st.sidebar.markdown("### Navigation Menu")
 st.sidebar.markdown(f"**Signed in as:** {user['Full Name']}  \n**Role:** `{user['Role']}`")
-next_mode_label = "Dark Mode" if st.session_state.theme_mode == "Light" else "Light Mode"
-if st.sidebar.button(f"Switch to {next_mode_label}", use_container_width=True):
-    st.session_state.theme_mode = "Dark" if st.session_state.theme_mode == "Light" else "Light"
-    st.rerun()
+render_theme_switcher("sidebar")
 st.sidebar.divider()
 
 menu = st.sidebar.radio(
