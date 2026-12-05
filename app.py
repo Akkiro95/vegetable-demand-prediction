@@ -37,26 +37,26 @@ VEGETABLE_CATALOG_20 = [
     {"Vegetable": "Sweet Potato", "Category": "Root Vegetable", "Unit": "kg", "Reorder Threshold (kg)": 80.0},
 ]
 
-# --- DARK PROFESSIONAL CSS ---
+# --- WHITE CLEAN CSS ---
 st.markdown(
     """
     <style>
         .stApp {
-            background-color: #05070c;
-            color: #f1f5f9;
+            background-color: #ffffff;
+            color: #0f172a;
         }
         .main .block-container {
             padding-top: 1.5rem;
             padding-bottom: 2.5rem;
         }
         .app-header {
-            background: linear-gradient(135deg, #0f291e 0%, #14532d 55%, #0f172a 100%);
+            background: linear-gradient(135deg, #166534 0%, #15803d 60%, #16a34a 100%);
             color: #ffffff;
             padding: 1.3rem 1.6rem;
             border-radius: 14px;
-            border: 1px solid #1e293b;
+            border: 1px solid #bbf7d0;
             margin-bottom: 1.25rem;
-            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+            box-shadow: 0 4px 14px rgba(21, 128, 61, 0.16);
         }
         .app-header h1 {
             margin: 0 0 0.3rem 0;
@@ -67,28 +67,28 @@ st.markdown(
         .app-header p {
             margin: 0;
             font-size: 0.95rem;
-            color: #bbf7d0;
+            color: #f0fdf4;
         }
         div[data-testid="stMetric"] {
-            background-color: #000000;
-            border: 1px solid #1e293b;
-            border-left: 4px solid #22c55e;
+            background-color: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-left: 4px solid #16a34a;
             border-radius: 10px;
             padding: 0.9rem 1rem;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
         }
         div[data-testid="stMetric"] label,
         div[data-testid="stMetric"] div[data-testid="stMetricDelta"] {
             display: none;
         }
         div[data-testid="stMetric"] div[data-testid="stMetricValue"] {
-            color: #ffffff;
+            color: #0f172a;
             font-size: 1.65rem;
             font-weight: 700;
         }
         [data-testid="stSidebar"] {
-            background-color: #090d16;
-            border-right: 1px solid #1e293b;
+            background-color: #f8fafc;
+            border-right: 1px solid #e2e8f0;
         }
     </style>
     """,
@@ -639,16 +639,16 @@ elif menu == "6. Weekly Predictions":
         st.info(f"**Weekly Comparison:** Next Week predicted demand is **equal** to Last Week (**{last_sales:.2f} kg**).")
 
     plot_veg_df = veg_data.tail(100)
-    plt.style.use("dark_background")
+    plt.style.use("default")
     fig, ax = plt.subplots(figsize=(9, 4))
-    ax.plot(plot_veg_df["Week"], plot_veg_df["Sales_kg"], marker="o", markersize=3, color="#22c55e", linewidth=1.8, label="Historical Sales (kg)")
-    ax.plot(plot_veg_df["Week"], plot_veg_df["Stock_kg"], marker="s", markersize=3, color="#38bdf8", linewidth=1.8, label="Stock (kg)")
+    ax.plot(plot_veg_df["Week"], plot_veg_df["Sales_kg"], marker="o", markersize=3, color="#16a34a", linewidth=1.8, label="Historical Sales (kg)")
+    ax.plot(plot_veg_df["Week"], plot_veg_df["Stock_kg"], marker="s", markersize=3, color="#0284c7", linewidth=1.8, label="Stock (kg)")
     ax.plot(
         [last_wk, next_wk],
         [last_sales, pred_next],
         linestyle="--",
         marker="D",
-        color="#f97316",
+        color="#ea580c",
         linewidth=2,
         label=f"Predicted Demand (Week {next_wk})",
     )
@@ -701,12 +701,12 @@ elif menu == "7. Monthly Predictions":
         use_container_width=True,
     )
 
-    plt.style.use("dark_background")
+    plt.style.use("default")
     fig, ax = plt.subplots(figsize=(10, 4))
     x_idx = np.arange(len(summary_df))
     width = 0.35
-    ax.bar(x_idx - width / 2, summary_df["Last 4 Weeks Sales (kg)"], width, color="#64748b", label="Previous Month (4 Weeks)")
-    ax.bar(x_idx + width / 2, summary_df["Predicted Next Month (kg)"], width, color="#22c55e", label="Predicted Next Month (4 Weeks)")
+    ax.bar(x_idx - width / 2, summary_df["Last 4 Weeks Sales (kg)"], width, color="#94a3b8", label="Previous Month (4 Weeks)")
+    ax.bar(x_idx + width / 2, summary_df["Predicted Next Month (kg)"], width, color="#16a34a", label="Predicted Next Month (4 Weeks)")
     max_y_m = max(1000.0, float(summary_df["Last 4 Weeks Sales (kg)"].max()), float(summary_df["Predicted Next Month (kg)"].max()))
     ax.set_ylim(0, max_y_m)
     ax.set_xticks(x_idx)
@@ -785,7 +785,7 @@ elif menu == "9. Analytics & Reports":
     )
     scatter_df = data[data["Vegetable"].isin(selected_scatter_vegs)].tail(point_limit)
 
-    plt.style.use("dark_background")
+    plt.style.use("default")
     cmap = plt.get_cmap("tab20")
     veg_list_sorted = sorted(scatter_df["Vegetable"].dropna().unique())
 
@@ -797,7 +797,7 @@ elif menu == "9. Analytics & Reports":
                 sub_v[elemgrp],
                 sub_v["Sales_kg"],
                 s=8,
-                alpha=0.45,
+                alpha=0.5,
                 color=cmap(idx_v % 20),
                 label=veg_name,
             )
