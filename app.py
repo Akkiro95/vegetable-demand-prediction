@@ -1,8 +1,10 @@
+from datetime import datetime
 import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 import streamlit as st
 
 st.set_page_config(
@@ -51,6 +53,26 @@ if "users" not in st.session_state:
     ]
 if "veg_catalog" not in st.session_state:
     st.session_state.veg_catalog = list(VEGETABLE_CATALOG_20)
+if "audit_logs" not in st.session_state:
+    st.session_state.audit_logs = []
+if "storage_mode" not in st.session_state:
+    st.session_state.storage_mode = "Active Session"
+
+
+def log_activity(action: str, details: str, actor: str | None = None) -> None:
+    if actor is None:
+        curr = st.session_state.get("current_user")
+        actor = curr["Username"] if curr else "guest"
+    st.session_state.audit_logs.insert(
+        0,
+        {
+            "Timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "User": actor,
+            "Action": action,
+            "Details": details,
+        },
+    )
+    st.session_state.audit_logs = st.session_state.audit_logs[:200]
 
 
 def apply_theme_css(mode: str) -> str:
@@ -274,6 +296,8 @@ def generate_hundred_thousand_rows_df(seed: int = 42, n_weeks: int = 5000) -> pd
 
 def normalize_df(df: pd.DataFrame) -> pd.DataFrame:
     out = df.copy()
+    if "Vegetable" not in out.columns:
+        out["Vegetable"] = "Carrots"
     if "Week" not in out.columns:
         out["Week"] = 1
     if "Sales_kg" not in out.columns:
@@ -284,27 +308,30 @@ def normalize_df(df: pd.DataFrame) -> pd.DataFrame:
         out["Prev_Sales_kg"] = out["Sales_kg"]
 
     out["Vegetable"] = out["Vegetable"].astype(str).str.strip()
+    out = out[out["Vegetable"] != ""].copy()
     out["Week"] = pd.to_numeric(out["Week"], errors="coerce").fillna(1).astype(int)
     out["Sales_kg"] = pd.to_numeric(out["Sales_kg"], errors="coerce").fillna(0.0)
     out["Stock_kg"] = pd.to_numeric(out["Stock_kg"], errors="coerce").fillna(0.0)
     out["Prev_Sales_kg"] = pd.to_numeric(out["Prev_Sales_kg"], errors="coerce").fillna(out["Sales_kg"])
-    return out
+    return out.reset_index(drop=True)
 
 
 def load_data() -> pd.DataFrame:
-    if "veg_df" in st.session_state and not st.session_state.veg_df.empty:
+    if "veg_df" in st.session_state:
         return normalize_df(st.session_state.veg_df)
 
-    if not os.path.exists(CSV_FILE):
-        df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
-        try:
-            df.to_csv(CSV_FILE, index=False)
-        except PermissionError:
-            pass
+    if os.path.exists(CSV_FILE):
+        df = normalize_df(pd.read_csv(CSV_FILE))
         st.session_state.veg_df = df
+        st.session_state.storage_mode = f"Disk CSV ({CSV_FILE})"
         return df
 
-    df = normalize_df(pd.read_csv(CSV_FILE))
+    df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
+    try:
+        df.to_csv(CSV_FILE, index=False)
+        st.session_state.storage_mode = f"Disk CSV ({CSV_FILE})"
+    except PermissionError:
+        st.session_state.storage_mode = "Active Session (Cloud/Memory)"
     st.session_state.veg_df = df
     return df
 
@@ -314,7 +341,9 @@ def save_data(df: pd.DataFrame) -> None:
     st.session_state.veg_df = clean_df
     try:
         clean_df.to_csv(CSV_FILE, index=False)
+        st.session_state.storage_mode = f"Disk CSV ({CSV_FILE})"
     except PermissionError:
+        st.session_state.storage_mode = "Active Session (Cloud/Memory)"
         st.warning("Could not overwrite vegetable_data.csv (close Excel if open). Updated in active session.")
 
 
@@ -328,6 +357,23 @@ def render_banner(title: str, subtitle: str) -> None:
         """,
         unsafe_allow_html=True,
     )
+
+
+def filter_and_sort_summary(
+    df: pd.DataFrame, status_filter: str = "All", sort_by: str = "Vegetable"
+) -> pd.DataFrame:
+    out = df.copy()
+    if out.empty:
+        return out
+    if status_filter != "All":
+        out = out[out["Status"] == status_filter]
+    if sort_by == "Additional Stock Needed (kg)":
+        out = out.sort_values(["Additional Stock Needed (kg)", "Vegetable"], ascending=[False, True])
+    elif sort_by == "Available Stock (kg)":
+        out = out.sort_values(["Available Stock (kg)", "Vegetable"], ascending=[True, True])
+    else:
+        out = out.sort_values("Vegetable", ascending=True)
+    return out.reset_index(drop=True)
 
 
 @st.cache_data(show_spinner=False)
@@ -432,6 +478,7 @@ if not st.session_state.logged_in:
                 if matched:
                     st.session_state.logged_in = True
                     st.session_state.current_user = matched
+                    log_activity("Login", f"Signed in as {matched['Full Name']} ({matched['Role']})", actor=matched["Username"])
                     st.rerun()
                 else:
                     st.error("Invalid username or password. Default accounts: admin / 123 or staff / 123.")
@@ -458,6 +505,7 @@ if not st.session_state.logged_in:
                             "Status": "Active",
                         }
                     )
+                    log_activity("Register Account", f"Created user '{new_username}' with role {new_role}", actor=new_username)
                     st.success("Account created successfully! You can now log in.")
     st.stop()
 
@@ -498,6 +546,7 @@ if menu == "10. Logout":
     render_banner("Logout", "End your current session safely.")
     st.write("Are you sure you want to log out of the system?")
     if st.button("Confirm Logout", type="primary"):
+        log_activity("Logout", "Ended active session", actor=user["Username"])
         st.session_state.logged_in = False
         st.session_state.current_user = None
         st.rerun()
@@ -511,39 +560,48 @@ elif menu == "1. Dashboard":
         "Dashboard Overview",
         "Real-time snapshot of vegetable stock levels, next-week demand predictions, and restock alerts.",
     )
-    total_vegs = int(summary_df["Vegetable"].nunique())
-    total_stock = float(summary_df["Available Stock (kg)"].sum())
-    total_pred_week = float(summary_df["Predicted Next Week (kg)"].sum())
-    shortage_count = int((summary_df["Status"] == "RESTOCK NEEDED").sum())
+    total_vegs = int(summary_df["Vegetable"].nunique()) if not summary_df.empty else 0
+    total_stock = float(summary_df["Available Stock (kg)"].sum()) if not summary_df.empty else 0.0
+    total_pred_week = float(summary_df["Predicted Next Week (kg)"].sum()) if not summary_df.empty else 0.0
+    shortage_count = int((summary_df["Status"] == "RESTOCK NEEDED").sum()) if not summary_df.empty else 0
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total Vegetables", f"{total_vegs} kg")
+    c1.metric("Total Vegetables", f"{total_vegs} items")
     c2.metric("Total Available Stock", f"{total_stock:.2f} kg")
     c3.metric("Predicted Demand (Next Week)", f"{total_pred_week:.2f} kg")
-    c4.metric("Items Needing Restock", f"{shortage_count} kg")
+    c4.metric("Items Needing Restock", f"{shortage_count} items")
 
     st.subheader("Inventory & Forecast Summary")
-    st.dataframe(
-        summary_df[
-            [
-                "Vegetable",
-                "Available Stock (kg)",
-                "Last Week Sales (kg)",
-                "Predicted Next Week (kg)",
-                "Vs Last Week (kg)",
-                "Additional Stock Needed (kg)",
-                "Status",
-            ]
-        ],
-        use_container_width=True,
-    )
+    if not summary_df.empty:
+        st.dataframe(
+            summary_df[
+                [
+                    "Vegetable",
+                    "Available Stock (kg)",
+                    "Last Week Sales (kg)",
+                    "Predicted Next Week (kg)",
+                    "Vs Last Week (kg)",
+                    "Additional Stock Needed (kg)",
+                    "Status",
+                ]
+            ],
+            use_container_width=True,
+        )
+    else:
+        st.info("No forecast rows available.")
+
+    st.subheader("Recent Activity & Audit Log")
+    if st.session_state.audit_logs:
+        st.dataframe(pd.DataFrame(st.session_state.audit_logs).head(25), use_container_width=True)
+    else:
+        st.caption("No recorded actions yet in this session.")
 
 
 # =========================================================
 # 2. USER MANAGEMENT
 # =========================================================
 elif menu == "2. User Management":
-    render_banner("User Management", "View system users, roles, and account status.")
+    render_banner("User Management", "View system users, roles, account status, and session audit log.")
 
     users_display = pd.DataFrame(st.session_state.users)[["Username", "Full Name", "Role", "Status"]]
     st.dataframe(users_display, use_container_width=True)
@@ -569,6 +627,7 @@ elif menu == "2. User Management":
                                 "Status": "Active",
                             }
                         )
+                        log_activity("Add User", f"Created account '{u_name}' ({u_role})")
                         st.success(f"User '{f_name}' added successfully.")
                         st.rerun()
                 else:
@@ -576,12 +635,18 @@ elif menu == "2. User Management":
     else:
         st.info("You are logged in as Staff. Only Admin users can add new accounts.")
 
+    st.subheader("Activity Log")
+    if st.session_state.audit_logs:
+        st.dataframe(pd.DataFrame(st.session_state.audit_logs), use_container_width=True)
+    else:
+        st.caption("No activity logs recorded yet.")
+
 
 # =========================================================
 # 3. VEGETABLE MANAGEMENT
 # =========================================================
 elif menu == "3. Vegetable Management":
-    render_banner("Vegetable Management", "Manage tracked vegetables and reorder thresholds.")
+    render_banner("Vegetable Management", "Manage tracked vegetables, reorder thresholds, and delete items.")
 
     existing_cat_names = {item["Vegetable"] for item in st.session_state.veg_catalog}
     for v in sorted(data["Vegetable"].dropna().unique()):
@@ -643,77 +708,192 @@ elif menu == "3. Vegetable Management":
                     )
                     data = pd.concat([data, new_row], ignore_index=True)
                     save_data(data)
+                log_activity("Add Vegetable", f"Added '{clean_name}' ({v_cat}, threshold {v_thresh:.1f} kg)")
                 st.success(f"Vegetable '{clean_name}' saved.")
                 st.rerun()
             else:
                 st.warning("Please enter a vegetable name.")
+
+    st.subheader("Delete Vegetable")
+    all_veg_names = sorted(
+        set(data["Vegetable"].dropna().unique()).union(
+            {item["Vegetable"] for item in st.session_state.veg_catalog}
+        )
+    )
+    if all_veg_names:
+        with st.form("delete_veg_form"):
+            del_veg_name = st.selectbox("Select Vegetable to Delete", all_veg_names, key="del_veg_catalog_select")
+            confirm_del_veg = st.checkbox(f"I confirm deleting '{del_veg_name}' and all its historical records.")
+            if st.form_submit_button("Delete Vegetable", type="secondary"):
+                if not confirm_del_veg:
+                    st.warning("Please check the confirmation box before deleting.")
+                else:
+                    data = data[data["Vegetable"] != del_veg_name].reset_index(drop=True)
+                    st.session_state.veg_catalog = [
+                        item for item in st.session_state.veg_catalog if item["Vegetable"] != del_veg_name
+                    ]
+                    save_data(data)
+                    log_activity("Delete Vegetable", f"Deleted '{del_veg_name}' from catalog and inventory records")
+                    st.success(f"Deleted '{del_veg_name}' from catalog and inventory records.")
+                    st.rerun()
 
 
 # =========================================================
 # 4. INVENTORY MANAGEMENT
 # =========================================================
 elif menu == "4. Inventory Management":
-    render_banner("Inventory Management", "Monitor stock availability and append weekly sales and stock records.")
-
-    st.dataframe(
-        summary_df[["Vegetable", "Available Stock (kg)", "Predicted Next Week (kg)", "Additional Stock Needed (kg)", "Status"]],
-        use_container_width=True,
+    render_banner(
+        "Inventory Management",
+        "Filter and sort stock levels, directly edit stock (e.g. set to 0), delete a vegetable, or add weekly records.",
     )
+
+    f_col1, f_col2 = st.columns(2)
+    with f_col1:
+        inv_status_filter = st.selectbox(
+            "Filter by Stock Status",
+            ["All", "RESTOCK NEEDED", "SUFFICIENT STOCK"],
+            key="inv_status_filter",
+        )
+    with f_col2:
+        inv_sort_by = st.selectbox(
+            "Sort Table By",
+            ["Vegetable", "Additional Stock Needed (kg)", "Available Stock (kg)"],
+            key="inv_sort_by",
+        )
+
+    filtered_inv_df = filter_and_sort_summary(summary_df, status_filter=inv_status_filter, sort_by=inv_sort_by)
+    if not filtered_inv_df.empty:
+        st.dataframe(
+            filtered_inv_df[
+                ["Vegetable", "Available Stock (kg)", "Predicted Next Week (kg)", "Additional Stock Needed (kg)", "Status"]
+            ],
+            use_container_width=True,
+        )
+    else:
+        st.info("No vegetables match the selected filter.")
+
+    veg_list = sorted(data["Vegetable"].dropna().unique())
+    if veg_list:
+        col_edit, col_del = st.columns(2)
+
+        with col_edit:
+            st.subheader("Direct Stock Edit (No New Week)")
+            default_edit_idx = veg_list.index("Bell Pepper") if "Bell Pepper" in veg_list else 0
+            edit_veg = st.selectbox("Select Vegetable to Edit Stock", veg_list, index=default_edit_idx, key="direct_edit_veg")
+            curr_veg_rows = data[data["Vegetable"] == edit_veg].sort_values("Week")
+            latest_stock_val = float(curr_veg_rows["Stock_kg"].iloc[-1]) if not curr_veg_rows.empty else 0.0
+
+            with st.form("direct_stock_edit_form"):
+                new_stock_kg = st.number_input(
+                    "New Available Stock (kg)",
+                    min_value=0.0,
+                    max_value=10000.0,
+                    value=latest_stock_val,
+                    step=1.0,
+                    key="direct_stock_input",
+                )
+                apply_all_rows = st.checkbox("Apply to all rows of this vegetable (instead of latest week only)")
+                if st.form_submit_button("Update Stock Now", type="primary"):
+                    mask = data["Vegetable"] == edit_veg
+                    if apply_all_rows:
+                        data.loc[mask, "Stock_kg"] = float(new_stock_kg)
+                        scope_txt = "all rows"
+                    else:
+                        latest_idx = data[mask].sort_values("Week").index[-1]
+                        data.loc[latest_idx, "Stock_kg"] = float(new_stock_kg)
+                        scope_txt = "latest week"
+                    save_data(data)
+                    log_activity("Direct Stock Edit", f"Set '{edit_veg}' stock to {new_stock_kg:.2f} kg ({scope_txt})")
+                    st.success(f"Updated stock of '{edit_veg}' to {new_stock_kg:.2f} kg.")
+                    st.rerun()
+
+        with col_del:
+            st.subheader("Delete Vegetable from Inventory")
+            default_del_idx = veg_list.index("Bell Pepper") if "Bell Pepper" in veg_list else 0
+            del_inv_veg = st.selectbox("Select Vegetable to Remove", veg_list, index=default_del_idx, key="inv_del_veg")
+
+            with st.form("inv_delete_veg_form"):
+                confirm_inv_del = st.checkbox(f"Remove '{del_inv_veg}' completely", key="confirm_inv_del_box")
+                if st.form_submit_button("Delete Vegetable", type="secondary"):
+                    if not confirm_inv_del:
+                        st.warning("Please check the confirmation box first.")
+                    else:
+                        data = data[data["Vegetable"] != del_inv_veg].reset_index(drop=True)
+                        st.session_state.veg_catalog = [
+                            item for item in st.session_state.veg_catalog if item["Vegetable"] != del_inv_veg
+                        ]
+                        save_data(data)
+                        log_activity("Delete Vegetable", f"Removed '{del_inv_veg}' from inventory")
+                        st.success(f"Removed '{del_inv_veg}' from inventory.")
+                        st.rerun()
 
     st.subheader("Add Weekly Sales & Stock Record")
     with st.form("inventory_update_form"):
-        veg_list = sorted(data["Vegetable"].dropna().unique())
-        sel_v = st.selectbox("Select Vegetable", veg_list)
-        next_wk_default = int(data[data["Vegetable"] == sel_v]["Week"].max()) + 1
-        wk_num = st.number_input("Week Number", min_value=1, value=next_wk_default, step=1)
-        s_kg = st.number_input("Sales (kg)", min_value=0.0, max_value=1000.0, value=50.0)
-        st_kg = st.number_input("Available Stock (kg)", min_value=0.0, max_value=1000.0, value=70.0)
-        if st.form_submit_button("Save Record to CSV", type="primary"):
-            prev_s = float(data[data["Vegetable"] == sel_v].sort_values("Week")["Sales_kg"].iloc[-1])
-            new_entry = pd.DataFrame(
-                [
-                    {
-                        "Vegetable": sel_v,
-                        "Week": int(wk_num),
-                        "Sales_kg": float(s_kg),
-                        "Stock_kg": float(st_kg),
-                        "Prev_Sales_kg": prev_s,
-                    }
-                ]
-            )
-            data = pd.concat([data, new_entry], ignore_index=True)
-            save_data(data)
-            st.success(f"Saved Week {wk_num} record for {sel_v}.")
-            st.rerun()
+        veg_list_form = sorted(data["Vegetable"].dropna().unique())
+        if veg_list_form:
+            sel_v = st.selectbox("Select Vegetable", veg_list_form, key="weekly_add_veg")
+            next_wk_default = int(data[data["Vegetable"] == sel_v]["Week"].max()) + 1
+            wk_num = st.number_input("Week Number", min_value=1, value=next_wk_default, step=1)
+            s_kg = st.number_input("Sales (kg)", min_value=0.0, max_value=1000.0, value=50.0)
+            st_kg = st.number_input("Available Stock (kg)", min_value=0.0, max_value=1000.0, value=0.0)
+            if st.form_submit_button("Save Record to CSV", type="primary"):
+                prev_s = float(data[data["Vegetable"] == sel_v].sort_values("Week")["Sales_kg"].iloc[-1])
+                new_entry = pd.DataFrame(
+                    [
+                        {
+                            "Vegetable": sel_v,
+                            "Week": int(wk_num),
+                            "Sales_kg": float(s_kg),
+                            "Stock_kg": float(st_kg),
+                            "Prev_Sales_kg": prev_s,
+                        }
+                    ]
+                )
+                data = pd.concat([data, new_entry], ignore_index=True)
+                save_data(data)
+                log_activity("Add Weekly Record", f"Week {wk_num} for '{sel_v}': sales {s_kg:.2f} kg, stock {st_kg:.2f} kg")
+                st.success(f"Saved Week {wk_num} record for {sel_v}.")
+                st.rerun()
+        else:
+            st.info("No vegetables left in inventory. Add a vegetable under Vegetable Management.")
 
 
 # =========================================================
 # 5. HISTORICAL SALES
 # =========================================================
 elif menu == "5. Historical Sales":
-    render_banner("Historical Sales Records", "Review past weekly sales and monthly aggregated performance.")
+    render_banner("Historical Sales Records", "Review past weekly sales, monthly aggregates, or import a CSV dataset.")
+
+    uploaded_hist_csv = st.file_uploader("Import Historical Sales CSV", type=["csv"], key="hist_csv_uploader")
+    if uploaded_hist_csv is not None:
+        imported_df = normalize_df(pd.read_csv(uploaded_hist_csv))
+        if not imported_df.empty:
+            save_data(imported_df)
+            log_activity("Import CSV", f"Loaded {len(imported_df):,} rows from '{uploaded_hist_csv.name}'")
+            st.success(f"Imported {len(imported_df):,} rows from '{uploaded_hist_csv.name}'.")
+            st.rerun()
 
     tab_wk, tab_mo = st.tabs(["Weekly Historical Sales", "Monthly Aggregated Sales"])
 
     with tab_wk:
-        veg_filter = st.multiselect(
-            "Filter vegetables",
-            options=sorted(data["Vegetable"].unique()),
-            default=sorted(data["Vegetable"].unique()),
-        )
+        veg_opts_hist = sorted(data["Vegetable"].unique())
+        veg_filter = st.multiselect("Filter vegetables", options=veg_opts_hist, default=veg_opts_hist)
         filtered = data[data["Vegetable"].isin(veg_filter)].sort_values(["Vegetable", "Week"])
         st.dataframe(filtered.head(5000), use_container_width=True)
         if len(filtered) > 5000:
             st.caption(f"Showing first 5,000 of {len(filtered):,} matching rows for smooth table rendering.")
 
     with tab_mo:
-        monthly_df = data.copy()
-        monthly_df["Month"] = ((monthly_df["Week"] - 1) // 4) + 1
-        grouped_mo = (
-            monthly_df.groupby(["Vegetable", "Month"], as_index=False)
-            .agg(Total_Sales_kg=("Sales_kg", "sum"), Avg_Stock_kg=("Stock_kg", "mean"))
-        )
-        st.dataframe(grouped_mo, use_container_width=True)
+        if not data.empty:
+            monthly_df = data.copy()
+            monthly_df["Month"] = ((monthly_df["Week"] - 1) // 4) + 1
+            grouped_mo = (
+                monthly_df.groupby(["Vegetable", "Month"], as_index=False)
+                .agg(Total_Sales_kg=("Sales_kg", "sum"), Avg_Stock_kg=("Stock_kg", "mean"))
+            )
+            st.dataframe(grouped_mo, use_container_width=True)
+        else:
+            st.info("No historical sales data available.")
 
 
 # =========================================================
@@ -725,81 +905,85 @@ elif menu == "6. Weekly Predictions":
         "Compare Next Week predicted demand against Last Week actual sales on a 0–1,000 kg scale.",
     )
 
-    selected_veg = st.selectbox("Select Vegetable", sorted(data["Vegetable"].unique()))
-    veg_data = data[data["Vegetable"] == selected_veg].sort_values("Week")
-    row = summary_df[summary_df["Vegetable"] == selected_veg].iloc[0]
-
-    last_wk = int(row["Last Week"])
-    next_wk = int(row["Next Week"])
-    last_sales = float(row["Last Week Sales (kg)"])
-    pred_next = float(row["Predicted Next Week (kg)"])
-    diff_wk = float(row["Vs Last Week (kg)"])
-    pct_wk = float(row["Vs Last Week (%)"])
-    avail = float(row["Available Stock (kg)"])
-    shortage = float(row["Additional Stock Needed (kg)"])
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Available Stock", f"{avail:.2f} kg")
-    c2.metric(
-        f"Predicted Demand (Week {next_wk})",
-        f"{pred_next:.2f} kg",
-        delta=f"{diff_wk:+.2f} kg ({pct_wk:+.1f}%) vs Week {last_wk}",
-    )
-    c3.metric("Additional Stock Needed", f"{shortage:.2f} kg")
-    c4.metric("Status", row["Status"])
-
-    if diff_wk > 0:
-        st.info(
-            f"**Weekly Comparison:** Next Week (Week {next_wk}) predicted demand is **{diff_wk:.2f} kg (+{pct_wk:.1f}%) higher** "
-            f"than Last Week (Week {last_wk}: **{last_sales:.2f} kg**)."
-        )
-    elif diff_wk < 0:
-        st.info(
-            f"**Weekly Comparison:** Next Week (Week {next_wk}) predicted demand is **{abs(diff_wk):.2f} kg ({pct_wk:.1f}%) lower** "
-            f"than Last Week (Week {last_wk}: **{last_sales:.2f} kg**)."
-        )
+    veg_opts = sorted(data["Vegetable"].unique())
+    if not veg_opts:
+        st.info("No vegetable records available for weekly prediction.")
     else:
-        st.info(f"**Weekly Comparison:** Next Week predicted demand is **equal** to Last Week (**{last_sales:.2f} kg**).")
+        selected_veg = st.selectbox("Select Vegetable", veg_opts)
+        veg_data = data[data["Vegetable"] == selected_veg].sort_values("Week")
+        row = summary_df[summary_df["Vegetable"] == selected_veg].iloc[0]
 
-    plot_veg_df = veg_data.tail(100)
-    plt.style.use(mpl_style)
-    fig, ax = plt.subplots(figsize=(9, 4))
-    ax.plot(plot_veg_df["Week"], plot_veg_df["Sales_kg"], marker="o", markersize=3, color="#16a34a", linewidth=1.8, label="Historical Sales (kg)")
-    ax.plot(plot_veg_df["Week"], plot_veg_df["Stock_kg"], marker="s", markersize=3, color="#0284c7", linewidth=1.8, label="Stock (kg)")
-    ax.plot(
-        [last_wk, next_wk],
-        [last_sales, pred_next],
-        linestyle="--",
-        marker="D",
-        color="#ea580c",
-        linewidth=2,
-        label=f"Predicted Demand (Week {next_wk})",
-    )
-    max_y = max(1000.0, float(plot_veg_df["Sales_kg"].max()), float(plot_veg_df["Stock_kg"].max()), pred_next)
-    ax.set_ylim(0, max_y)
-    ax.set_xlabel("Week Number")
-    ax.set_ylabel("Quantity (kg)")
-    ax.set_title(f"{selected_veg} — Weekly Sales & Next Week Prediction (0–1,000 kg)")
-    ax.legend()
-    ax.grid(True, alpha=0.25)
-    fig.tight_layout()
-    st.pyplot(fig)
+        last_wk = int(row["Last Week"])
+        next_wk = int(row["Next Week"])
+        last_sales = float(row["Last Week Sales (kg)"])
+        pred_next = float(row["Predicted Next Week (kg)"])
+        diff_wk = float(row["Vs Last Week (kg)"])
+        pct_wk = float(row["Vs Last Week (%)"])
+        avail = float(row["Available Stock (kg)"])
+        shortage = float(row["Additional Stock Needed (kg)"])
 
-    st.subheader("All Vegetables Weekly Comparison")
-    st.dataframe(
-        summary_df[
-            [
-                "Vegetable",
-                "Last Week",
-                "Last Week Sales (kg)",
-                "Next Week",
-                "Predicted Next Week (kg)",
-                "Vs Last Week (kg)",
-                "Vs Last Week (%)",
-            ]
-        ],
-        use_container_width=True,
-    )
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Available Stock", f"{avail:.2f} kg")
+        c2.metric(
+            f"Predicted Demand (Week {next_wk})",
+            f"{pred_next:.2f} kg",
+            delta=f"{diff_wk:+.2f} kg ({pct_wk:+.1f}%) vs Week {last_wk}",
+        )
+        c3.metric("Additional Stock Needed", f"{shortage:.2f} kg")
+        c4.metric("Status", row["Status"])
+
+        if diff_wk > 0:
+            st.info(
+                f"**Weekly Comparison:** Next Week (Week {next_wk}) predicted demand is **{diff_wk:.2f} kg (+{pct_wk:.1f}%) higher** "
+                f"than Last Week (Week {last_wk}: **{last_sales:.2f} kg**)."
+            )
+        elif diff_wk < 0:
+            st.info(
+                f"**Weekly Comparison:** Next Week (Week {next_wk}) predicted demand is **{abs(diff_wk):.2f} kg ({pct_wk:.1f}%) lower** "
+                f"than Last Week (Week {last_wk}: **{last_sales:.2f} kg**)."
+            )
+        else:
+            st.info(f"**Weekly Comparison:** Next Week predicted demand is **equal** to Last Week (**{last_sales:.2f} kg**).")
+
+        plot_veg_df = veg_data.tail(100)
+        plt.style.use(mpl_style)
+        fig, ax = plt.subplots(figsize=(9, 4))
+        ax.plot(plot_veg_df["Week"], plot_veg_df["Sales_kg"], marker="o", markersize=3, color="#16a34a", linewidth=1.8, label="Historical Sales (kg)")
+        ax.plot(plot_veg_df["Week"], plot_veg_df["Stock_kg"], marker="s", markersize=3, color="#0284c7", linewidth=1.8, label="Stock (kg)")
+        ax.plot(
+            [last_wk, next_wk],
+            [last_sales, pred_next],
+            linestyle="--",
+            marker="D",
+            color="#ea580c",
+            linewidth=2,
+            label=f"Predicted Demand (Week {next_wk})",
+        )
+        max_y = max(1000.0, float(plot_veg_df["Sales_kg"].max()), float(plot_veg_df["Stock_kg"].max()), pred_next)
+        ax.set_ylim(0, max_y)
+        ax.set_xlabel("Week Number")
+        ax.set_ylabel("Quantity (kg)")
+        ax.set_title(f"{selected_veg} — Weekly Sales & Next Week Prediction (0–1,000 kg)")
+        ax.legend()
+        ax.grid(True, alpha=0.25)
+        fig.tight_layout()
+        st.pyplot(fig)
+
+        st.subheader("All Vegetables Weekly Comparison")
+        st.dataframe(
+            summary_df[
+                [
+                    "Vegetable",
+                    "Last Week",
+                    "Last Week Sales (kg)",
+                    "Next Week",
+                    "Predicted Next Week (kg)",
+                    "Vs Last Week (kg)",
+                    "Vs Last Week (%)",
+                ]
+            ],
+            use_container_width=True,
+        )
 
 
 # =========================================================
@@ -811,35 +995,38 @@ elif menu == "7. Monthly Predictions":
         "4-week demand projection for the upcoming month compared with the previous 4 weeks.",
     )
 
-    st.dataframe(
-        summary_df[
-            [
-                "Vegetable",
-                "Last 4 Weeks Sales (kg)",
-                "Predicted Next Month (kg)",
-                "Vs Prev Month (kg)",
-                "Available Stock (kg)",
-            ]
-        ],
-        use_container_width=True,
-    )
+    if not summary_df.empty:
+        st.dataframe(
+            summary_df[
+                [
+                    "Vegetable",
+                    "Last 4 Weeks Sales (kg)",
+                    "Predicted Next Month (kg)",
+                    "Vs Prev Month (kg)",
+                    "Available Stock (kg)",
+                ]
+            ],
+            use_container_width=True,
+        )
 
-    plt.style.use(mpl_style)
-    fig, ax = plt.subplots(figsize=(10, 4))
-    x_idx = np.arange(len(summary_df))
-    width = 0.35
-    ax.bar(x_idx - width / 2, summary_df["Last 4 Weeks Sales (kg)"], width, color="#94a3b8", label="Previous Month (4 Weeks)")
-    ax.bar(x_idx + width / 2, summary_df["Predicted Next Month (kg)"], width, color="#16a34a", label="Predicted Next Month (4 Weeks)")
-    max_y_m = max(1000.0, float(summary_df["Last 4 Weeks Sales (kg)"].max()), float(summary_df["Predicted Next Month (kg)"].max()))
-    ax.set_ylim(0, max_y_m)
-    ax.set_xticks(x_idx)
-    ax.set_xticklabels(summary_df["Vegetable"], rotation=35, ha="right")
-    ax.set_ylabel("Quantity (kg)")
-    ax.set_title("Monthly Demand Comparison (0–1,000 kg)")
-    ax.legend()
-    ax.grid(True, axis="y", alpha=0.25)
-    fig.tight_layout()
-    st.pyplot(fig)
+        plt.style.use(mpl_style)
+        fig, ax = plt.subplots(figsize=(10, 4))
+        x_idx = np.arange(len(summary_df))
+        width = 0.35
+        ax.bar(x_idx - width / 2, summary_df["Last 4 Weeks Sales (kg)"], width, color="#94a3b8", label="Previous Month (4 Weeks)")
+        ax.bar(x_idx + width / 2, summary_df["Predicted Next Month (kg)"], width, color="#16a34a", label="Predicted Next Month (4 Weeks)")
+        max_y_m = max(1000.0, float(summary_df["Last 4 Weeks Sales (kg)"].max()), float(summary_df["Predicted Next Month (kg)"].max()))
+        ax.set_ylim(0, max_y_m)
+        ax.set_xticks(x_idx)
+        ax.set_xticklabels(summary_df["Vegetable"], rotation=35, ha="right")
+        ax.set_ylabel("Quantity (kg)")
+        ax.set_title("Monthly Demand Comparison (0–1,000 kg)")
+        ax.legend()
+        ax.grid(True, axis="y", alpha=0.25)
+        fig.tight_layout()
+        st.pyplot(fig)
+    else:
+        st.info("No monthly prediction data available.")
 
 
 # =========================================================
@@ -848,26 +1035,44 @@ elif menu == "7. Monthly Predictions":
 elif menu == "8. Stock Shortage":
     render_banner(
         "Stock Shortage Prediction",
-        "Identify RESTOCK NEEDED vs. SUFFICIENT STOCK and exact additional kilograms required.",
+        "Filter and sort RESTOCK NEEDED vs. SUFFICIENT STOCK and exact additional kilograms required.",
     )
 
-    for _, r in summary_df.iterrows():
-        if r["Status"] == "RESTOCK NEEDED":
-            st.error(
-                f"**{r['Vegetable']} — RESTOCK NEEDED** | Available Stock: {r['Available Stock (kg)']:.2f} kg | "
-                f"Predicted Demand: {r['Predicted Next Week (kg)']:.2f} kg | "
-                f"Additional Stock Needed: **{r['Additional Stock Needed (kg)']:.2f} kg**"
-            )
-        else:
-            st.success(
-                f"**{r['Vegetable']} — SUFFICIENT STOCK** | Available Stock: {r['Available Stock (kg)']:.2f} kg | "
-                f"Predicted Demand: {r['Predicted Next Week (kg)']:.2f} kg | Additional Stock Needed: 0.00 kg"
-            )
+    s_col1, s_col2 = st.columns(2)
+    with s_col1:
+        short_filter = st.selectbox(
+            "Show Status",
+            ["All", "RESTOCK NEEDED", "SUFFICIENT STOCK"],
+            key="short_status_filter",
+        )
+    with s_col2:
+        short_sort = st.selectbox(
+            "Sort Alerts By",
+            ["Additional Stock Needed (kg)", "Vegetable", "Available Stock (kg)"],
+            key="short_sort_by",
+        )
 
-    st.dataframe(
-        summary_df[["Vegetable", "Available Stock (kg)", "Predicted Next Week (kg)", "Additional Stock Needed (kg)", "Status"]],
-        use_container_width=True,
-    )
+    shortage_view_df = filter_and_sort_summary(summary_df, status_filter=short_filter, sort_by=short_sort)
+    if not shortage_view_df.empty:
+        for _, r in shortage_view_df.iterrows():
+            if r["Status"] == "RESTOCK NEEDED":
+                st.error(
+                    f"**{r['Vegetable']} — RESTOCK NEEDED** | Available Stock: {r['Available Stock (kg)']:.2f} kg | "
+                    f"Predicted Demand: {r['Predicted Next Week (kg)']:.2f} kg | "
+                    f"Additional Stock Needed: **{r['Additional Stock Needed (kg)']:.2f} kg**"
+                )
+            else:
+                st.success(
+                    f"**{r['Vegetable']} — SUFFICIENT STOCK** | Available Stock: {r['Available Stock (kg)']:.2f} kg | "
+                    f"Predicted Demand: {r['Predicted Next Week (kg)']:.2f} kg | Additional Stock Needed: 0.00 kg"
+                )
+
+        st.dataframe(
+            shortage_view_df[["Vegetable", "Available Stock (kg)", "Predicted Next Week (kg)", "Additional Stock Needed (kg)", "Status"]],
+            use_container_width=True,
+        )
+    else:
+        st.info("No items match the current shortage filter.")
 
 
 # =========================================================
@@ -876,67 +1081,102 @@ elif menu == "8. Stock Shortage":
 elif menu == "9. Analytics & Reports":
     render_banner(
         "Analytics & Reports",
-        "Multiple linear regression scatter plots (0–1,000 kg), 100,000-row dataset generator, and CSV export.",
+        "Model evaluation metrics, scatter plots (0–1,000 kg), 100k dataset reset/generator, CSV import, and report export.",
     )
 
-    if st.button("Generate Fresh 100,000-Row Dataset (20 Vegetables x 5,000 Weeks)", type="primary"):
-        fresh_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
-        save_data(fresh_df)
-        st.success(f"Generated {len(fresh_df):,} rows of vegetable inventory & demand data.")
-        st.rerun()
+    st.caption(
+        f"**Storage Mode:** `{st.session_state.storage_mode}` | "
+        f"**Current Dataset Size:** {len(data):,} rows across {data['Vegetable'].nunique()} vegetables."
+    )
 
-    st.caption(f"Current dataset size: {len(data):,} rows across {data['Vegetable'].nunique()} vegetables.")
+    act_col1, act_col2, act_col3 = st.columns(3)
+    with act_col1:
+        if st.button("Generate Fresh 100,000-Row Dataset", type="primary", use_container_width=True):
+            fresh_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
+            save_data(fresh_df)
+            log_activity("Generate 100k Dataset", f"Generated {len(fresh_df):,} rows (20 vegetables x 5,000 weeks)")
+            st.success(f"Generated {len(fresh_df):,} rows of vegetable inventory & demand data.")
+            st.rerun()
+    with act_col2:
+        if st.button("Reset to Default 100k Dataset", use_container_width=True):
+            default_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
+            st.session_state.veg_catalog = list(VEGETABLE_CATALOG_20)
+            save_data(default_df)
+            log_activity("Reset Default Dataset", "Restored default 100,000-row dataset and 22-item catalog")
+            st.success("Reset back to default 100,000-row dataset.")
+            st.rerun()
+    with act_col3:
+        uploaded_csv = st.file_uploader("Upload Custom CSV", type=["csv"], key="analytics_csv_uploader")
+        if uploaded_csv is not None:
+            custom_df = normalize_df(pd.read_csv(uploaded_csv))
+            if not custom_df.empty:
+                save_data(custom_df)
+                log_activity("Upload Custom CSV", f"Replaced dataset with {len(custom_df):,} rows from '{uploaded_csv.name}'")
+                st.success(f"Loaded {len(custom_df):,} rows from '{uploaded_csv.name}'.")
+                st.rerun()
 
     features = ["Week", "Stock_kg", "Prev_Sales_kg"]
-    X_reg = data[features]
-    y_reg = data["Sales_kg"]
-    reg_model = LinearRegression()
-    reg_model.fit(X_reg, y_reg)
+    if not data.empty:
+        X_reg = data[features]
+        y_reg = data["Sales_kg"]
+        reg_model = LinearRegression()
+        reg_model.fit(X_reg, y_reg)
+        y_pred_eval = reg_model.predict(X_reg)
 
-    selected_scatter_vegs = st.multiselect(
-        "Filter Vegetable Names in Scatter Plots",
-        options=sorted(data["Vegetable"].dropna().unique()),
-        default=sorted(data["Vegetable"].dropna().unique())[:8],
-    )
-    max_pts = min(len(data), 100000)
-    point_limit = st.slider(
-        "Data Points to Plot in Scatter Graphs",
-        min_value=100,
-        max_value=max(100, max_pts),
-        value=min(20000, max(100, max_pts)),
-        step=500,
-    )
-    scatter_df = data[data["Vegetable"].isin(selected_scatter_vegs)].tail(point_limit)
+        mae_val = float(mean_absolute_error(y_reg, y_pred_eval))
+        rmse_val = float(np.sqrt(mean_squared_error(y_reg, y_pred_eval)))
+        r2_val = float(r2_score(y_reg, y_pred_eval))
 
-    plt.style.use(mpl_style)
-    cmap = plt.get_cmap("tab20")
-    veg_list_sorted = sorted(scatter_df["Vegetable"].dropna().unique())
+        st.subheader("Linear Regression Model Evaluation Metrics")
+        m1, m2, m3 = st.columns(3)
+        m1.metric("MAE (Mean Absolute Error)", f"{mae_val:.2f} kg")
+        m2.metric("RMSE (Root Mean Squared Error)", f"{rmse_val:.2f} kg")
+        m3.metric("R² Score", f"{r2_val:.4f}")
 
-    for elemgrp in features:
-        fig_sc, ax_sc = plt.subplots(figsize=(10, 4.5))
-        for idx_v, veg_name in enumerate(veg_list_sorted):
-            sub_v = scatter_df[scatter_df["Vegetable"] == veg_name]
-            ax_sc.scatter(
-                sub_v[elemgrp],
-                sub_v["Sales_kg"],
-                s=8,
-                alpha=0.5,
-                color=cmap(idx_v % 20),
-                label=veg_name,
-            )
-        ax_sc.set_ylim(0, max(1000.0, float(scatter_df["Sales_kg"].max()) if not scatter_df.empty else 1000.0))
-        ax_sc.set_title(f"VEGETABLE INVENTORY STOCK & DEMAND SCATTER ({elemgrp} vs Sales_kg)")
-        ax_sc.set_xlabel(elemgrp)
-        ax_sc.set_ylabel("Sales / Demand Quantity (kg)")
-        ax_sc.grid(True, alpha=0.25)
-        ax_sc.legend(
-            title="Vegetable Names",
-            bbox_to_anchor=(1.02, 1),
-            loc="upper left",
-            borderaxespad=0.0,
+        selected_scatter_vegs = st.multiselect(
+            "Filter Vegetable Names in Scatter Plots",
+            options=sorted(data["Vegetable"].dropna().unique()),
+            default=sorted(data["Vegetable"].dropna().unique())[:8],
         )
-        fig_sc.tight_layout()
-        st.pyplot(fig_sc)
+        max_pts = min(len(data), 100000)
+        point_limit = st.slider(
+            "Data Points to Plot in Scatter Graphs",
+            min_value=100,
+            max_value=max(100, max_pts),
+            value=min(20000, max(100, max_pts)),
+            step=500,
+        )
+        scatter_df = data[data["Vegetable"].isin(selected_scatter_vegs)].tail(point_limit)
+
+        plt.style.use(mpl_style)
+        cmap = plt.get_cmap("tab20")
+        veg_list_sorted = sorted(scatter_df["Vegetable"].dropna().unique())
+
+        for elemgrp in features:
+            fig_sc, ax_sc = plt.subplots(figsize=(10, 4.5))
+            for idx_v, veg_name in enumerate(veg_list_sorted):
+                sub_v = scatter_df[scatter_df["Vegetable"] == veg_name]
+                ax_sc.scatter(
+                    sub_v[elemgrp],
+                    sub_v["Sales_kg"],
+                    s=8,
+                    alpha=0.5,
+                    color=cmap(idx_v % 20),
+                    label=veg_name,
+                )
+            ax_sc.set_ylim(0, max(1000.0, float(scatter_df["Sales_kg"].max()) if not scatter_df.empty else 1000.0))
+            ax_sc.set_title(f"VEGETABLE INVENTORY STOCK & DEMAND SCATTER ({elemgrp} vs Sales_kg)")
+            ax_sc.set_xlabel(elemgrp)
+            ax_sc.set_ylabel("Sales / Demand Quantity (kg)")
+            ax_sc.grid(True, alpha=0.25)
+            ax_sc.legend(
+                title="Vegetable Names",
+                bbox_to_anchor=(1.02, 1),
+                loc="upper left",
+                borderaxespad=0.0,
+            )
+            fig_sc.tight_layout()
+            st.pyplot(fig_sc)
 
     st.subheader("Summary Report & CSV Export")
     st.dataframe(summary_df, use_container_width=True)
