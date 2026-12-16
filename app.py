@@ -586,10 +586,18 @@ elif menu == "1. Dashboard":
     shortage_count = int((summary_df["Status"] == "RESTOCK NEEDED").sum()) if not summary_df.empty else 0
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Total Vegetables", f"{total_vegs} items")
-    c2.metric("Total Available Stock", f"{total_stock:.2f} kg")
-    c3.metric("Predicted Demand (Next Week)", f"{total_pred_week:.2f} kg")
-    c4.metric("Items Needing Restock", f"{shortage_count} items")
+    with c1:
+        st.metric("Total Vegetables", f"{total_vegs} items")
+        st.caption("Total Vegetables")
+    with c2:
+        st.metric("Total Available Stock", f"{total_stock:.2f} kg")
+        st.caption("Total Available Stock")
+    with c3:
+        st.metric("Predicted Demand (Next Week)", f"{total_pred_week:.2f} kg")
+        st.caption("Predicted Demand (Next Week)")
+    with c4:
+        st.metric("Items Needing Restock", f"{shortage_count} items")
+        st.caption("Items Needing Restock")
 
     st.subheader("Inventory & Forecast Summary")
     if not summary_df.empty:
