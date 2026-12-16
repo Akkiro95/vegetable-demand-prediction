@@ -1098,13 +1098,14 @@ elif menu == "9. Analytics & Reports":
             st.success(f"Generated {len(fresh_df):,} rows of vegetable inventory & demand data.")
             st.rerun()
     with act_col2:
-        if st.button("Reset to Default 100k Dataset", use_container_width=True):
-            default_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
-            st.session_state.veg_catalog = list(VEGETABLE_CATALOG_20)
-            save_data(default_df)
-            log_activity("Reset Default Dataset", "Restored default 100,000-row dataset and 22-item catalog")
-            st.success("Reset back to default 100,000-row dataset.")
-            st.rerun()
+    if st.button("Reset to Default 100k Dataset", use_container_width=True, key="btn_reset_100k"):
+        default_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
+        st.session_state.veg_catalog = list(VEGETABLE_CATALOG_20)
+        compute_predictions.clear()
+        save_data(default_df)
+        log_activity("Reset Default Dataset", f"Restored {len(default_df):,} rows and 22-item catalog")
+        st.success(f"Reset complete: {len(default_df):,} rows loaded.")
+        st.rerun()
     with act_col3:
         uploaded_csv = st.file_uploader("Upload Custom CSV", type=["csv"], key="analytics_csv_uploader")
         if uploaded_csv is not None:
