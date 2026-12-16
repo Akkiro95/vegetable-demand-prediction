@@ -1098,7 +1098,7 @@ elif menu == "9. Analytics & Reports":
             st.success(f"Generated {len(fresh_df):,} rows of vegetable inventory & demand data.")
             st.rerun()
     with act_col2:
-    if st.button("Reset to Default 100k Dataset", use_container_width=True, key="btn_reset_100k"):
+       if st.button("Reset to Default 100k Dataset", use_container_width=True, key="btn_reset_100k"):
         default_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
         st.session_state.veg_catalog = list(VEGETABLE_CATALOG_20)
         compute_predictions.clear()
