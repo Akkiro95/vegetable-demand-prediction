@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import numpy as np
 import pandas as pd
@@ -13,6 +13,7 @@ st.set_page_config(
 )
 
 CSV_FILE = "vegetable_data.csv"
+BASE_WEEK_START_DATE = datetime(2026, 1, 5)
 
 VEGETABLE_CATALOG_20 = [
     {"Vegetable": "Carrots", "Category": "Root Vegetable", "Unit": "kg", "Reorder Threshold (kg)": 60.0},
@@ -57,6 +58,10 @@ if "audit_logs" not in st.session_state:
     st.session_state.audit_logs = []
 if "storage_mode" not in st.session_state:
     st.session_state.storage_mode = "Active Session"
+if "confirm_reset_hist" not in st.session_state:
+    st.session_state.confirm_reset_hist = False
+if "confirm_reset_analytics" not in st.session_state:
+    st.session_state.confirm_reset_analytics = False
 
 
 def log_activity(action: str, details: str, actor: str | None = None) -> None:
@@ -316,6 +321,33 @@ def normalize_df(df: pd.DataFrame) -> pd.DataFrame:
     return out.reset_index(drop=True)
 
 
+def week_to_date_str(week_num: int) -> str:
+    safe_wk = max(1, int(week_num))
+    dt = BASE_WEEK_START_DATE + timedelta(weeks=safe_wk - 1)
+    return dt.strftime("%Y-%m-%d")
+
+
+def attach_date(df: pd.DataFrame) -> pd.DataFrame:
+    if df.empty or "Week" not in df.columns:
+        return df.copy()
+    out = df.copy()
+    dates = out["Week"].apply(week_to_date_str)
+    if "Date" in out.columns:
+        out["Date"] = dates
+    else:
+        insert_pos = 1 if "Vegetable" in out.columns else 0
+        out.insert(insert_pos, "Date", dates)
+    return out
+
+
+def perform_default_reset() -> None:
+    default_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
+    st.session_state.veg_catalog = list(VEGETABLE_CATALOG_20)
+    compute_predictions.clear()
+    save_data(default_df)
+    log_activity("Reset Default Dataset", f"Restored {len(default_df):,} rows and 22-item catalog")
+
+
 def load_data() -> pd.DataFrame:
     if "veg_df" in st.session_state:
         return normalize_df(st.session_state.veg_df)
@@ -362,7 +394,8 @@ def attach_category(df: pd.DataFrame, cat_map: dict[str, str]) -> pd.DataFrame:
     if "Category" in out.columns:
         out["Category"] = out["Vegetable"].map(cat_map).fillna(out["Category"]).fillna("General Vegetable")
     else:
-        out.insert(1, "Category", out["Vegetable"].map(cat_map).fillna("General Vegetable"))
+        insert_pos = 2 if "Date" in out.columns else 1
+        out.insert(insert_pos, "Category", out["Vegetable"].map(cat_map).fillna("General Vegetable"))
     return out
 
 
@@ -922,22 +955,59 @@ elif menu == "4. Inventory Management":
 # 5. HISTORICAL SALES
 # =========================================================
 elif menu == "5. Historical Sales":
-    render_banner("Historical Sales Records", "Review past weekly sales, monthly aggregates, or import a CSV dataset.")
+    render_banner("Historical Sales Records", "Search by vegetable or date, review past weekly and monthly sales, or reset dataset.")
 
-    uploaded_hist_csv = st.file_uploader("Import Historical Sales CSV", type=["csv"], key="hist_csv_uploader")
-    if uploaded_hist_csv is not None:
-        imported_df = normalize_df(pd.read_csv(uploaded_hist_csv))
-        if not imported_df.empty:
-            save_data(imported_df)
-            log_activity("Import CSV", f"Loaded {len(imported_df):,} rows from '{uploaded_hist_csv.name}'")
-            st.success(f"Imported {len(imported_df):,} rows from '{uploaded_hist_csv.name}'.")
+    top_h1, top_h2 = st.columns([2, 2])
+    with top_h1:
+        uploaded_hist_csv = st.file_uploader("Import Historical Sales CSV", type=["csv"], key="hist_csv_uploader")
+        if uploaded_hist_csv is not None:
+            imported_df = normalize_df(pd.read_csv(uploaded_hist_csv))
+            if not imported_df.empty:
+                compute_predictions.clear()
+                save_data(imported_df)
+                log_activity("Import CSV", f"Loaded {len(imported_df):,} rows from '{uploaded_hist_csv.name}'")
+                st.success(f"Imported {len(imported_df):,} rows from '{uploaded_hist_csv.name}'.")
+                st.rerun()
+    with top_h2:
+        if st.button("Reset Dataset", use_container_width=True, key="btn_reset_hist"):
+            st.session_state.confirm_reset_hist = True
             st.rerun()
 
-    hist_with_cat = attach_category(data, cat_map)
+    if st.session_state.confirm_reset_hist:
+        st.warning("Are you sure you want to reset? This will restore the default 100,000-row dataset and discard current changes.")
+        yn_col1, yn_col2 = st.columns(2)
+        with yn_col1:
+            if st.button("Yes", type="primary", use_container_width=True, key="btn_confirm_yes_hist"):
+                perform_default_reset()
+                st.session_state.confirm_reset_hist = False
+                st.success("Reset complete: restored default 100,000-row dataset.")
+                st.rerun()
+        with yn_col2:
+            if st.button("No", use_container_width=True, key="btn_confirm_no_hist"):
+                st.session_state.confirm_reset_hist = False
+                st.info("Reset cancelled.")
+                st.rerun()
+
+    hist_with_cat = attach_category(attach_date(data), cat_map)
+
+    s_col1, s_col2 = st.columns(2)
+    with s_col1:
+        search_veg_query = st.text_input("Search Vegetable", placeholder="Type vegetable name (e.g. Bitter Gourd)...", key="hist_search_veg")
+    with s_col2:
+        search_date_query = st.text_input("Search Date (YYYY-MM-DD)", placeholder="Type date (e.g. 2026-01-05)...", key="hist_search_date")
+
     cat_opts_hist = ["All Categories"] + sorted(hist_with_cat["Category"].dropna().unique())
     sel_hist_cat = st.selectbox("Filter by Category", options=cat_opts_hist, key="hist_cat_filter")
     if sel_hist_cat != "All Categories":
         hist_with_cat = hist_with_cat[hist_with_cat["Category"] == sel_hist_cat]
+
+    if search_veg_query.strip():
+        q_veg = search_veg_query.strip().lower()
+        hist_with_cat = hist_with_cat[hist_with_cat["Vegetable"].str.lower().str.contains(q_veg, na=False)]
+
+    if search_date_query.strip():
+        q_date = search_date_query.strip().lower()
+        hist_with_cat = hist_with_cat[hist_with_cat["Date"].astype(str).str.lower().str.contains(q_date, na=False)]
 
     tab_wk, tab_mo = st.tabs(["Weekly Historical Sales", "Monthly Aggregated Sales"])
 
@@ -955,7 +1025,11 @@ elif menu == "5. Historical Sales":
             monthly_df["Month"] = ((monthly_df["Week"] - 1) // 4) + 1
             grouped_mo = (
                 monthly_df.groupby(["Vegetable", "Category", "Month"], as_index=False)
-                .agg(Total_Sales_kg=("Sales_kg", "sum"), Avg_Stock_kg=("Stock_kg", "mean"))
+                .agg(
+                    Start_Date=("Date", "min"),
+                    Total_Sales_kg=("Sales_kg", "sum"),
+                    Avg_Stock_kg=("Stock_kg", "mean"),
+                )
             )
             st.dataframe(grouped_mo, use_container_width=True)
         else:
@@ -1183,12 +1257,7 @@ elif menu == "9. Analytics & Reports":
             st.rerun()
     with act_col2:
         if st.button("Reset to Default 100k Dataset", use_container_width=True, key="btn_reset_100k"):
-            default_df = generate_hundred_thousand_rows_df(seed=42, n_weeks=5000)
-            st.session_state.veg_catalog = list(VEGETABLE_CATALOG_20)
-            compute_predictions.clear()
-            save_data(default_df)
-            log_activity("Reset Default Dataset", f"Restored {len(default_df):,} rows and 22-item catalog")
-            st.success("Reset back to default 100,000-row dataset.")
+            st.session_state.confirm_reset_analytics = True
             st.rerun()
     with act_col3:
         uploaded_csv = st.file_uploader("Upload Custom CSV", type=["csv"], key="analytics_csv_uploader")
@@ -1199,6 +1268,21 @@ elif menu == "9. Analytics & Reports":
                 save_data(custom_df)
                 log_activity("Upload Custom CSV", f"Replaced dataset with {len(custom_df):,} rows from '{uploaded_csv.name}'")
                 st.success(f"Loaded {len(custom_df):,} rows from '{uploaded_csv.name}'.")
+                st.rerun()
+
+    if st.session_state.confirm_reset_analytics:
+        st.warning("Are you sure you want to reset? This will restore the default 100,000-row dataset and discard current changes.")
+        r_col1, r_col2 = st.columns(2)
+        with r_col1:
+            if st.button("Yes", type="primary", use_container_width=True, key="btn_confirm_yes_analytics"):
+                perform_default_reset()
+                st.session_state.confirm_reset_analytics = False
+                st.success("Reset back to default 100,000-row dataset.")
+                st.rerun()
+        with r_col2:
+            if st.button("No", use_container_width=True, key="btn_confirm_no_analytics"):
+                st.session_state.confirm_reset_analytics = False
+                st.info("Reset cancelled.")
                 st.rerun()
 
     features = ["Week", "Stock_kg", "Prev_Sales_kg"]
