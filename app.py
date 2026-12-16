@@ -632,6 +632,35 @@ elif menu == "1. Dashboard":
         st.metric("Items Needing Restock", f"{shortage_count} items")
         st.caption("Items Needing Restock")
 
+    st.subheader("⚠️ Low Stock & Restock Notifications")
+    if not summary_df.empty:
+        reorder_map = {
+            item["Vegetable"]: float(item.get("Reorder Threshold (kg)", 50.0))
+            for item in st.session_state.veg_catalog
+        }
+        dash_alert_df = attach_category(summary_df, cat_map).copy()
+        dash_alert_df["Reorder Threshold (kg)"] = dash_alert_df["Vegetable"].map(reorder_map).fillna(50.0)
+
+        low_stock_items = dash_alert_df[
+            (dash_alert_df["Status"] == "RESTOCK NEEDED")
+            | (dash_alert_df["Available Stock (kg)"] <= dash_alert_df["Reorder Threshold (kg)"])
+        ].sort_values("Available Stock (kg)", ascending=True)
+
+        if not low_stock_items.empty:
+            st.toast(f"⚠️ {len(low_stock_items)} vegetable(s) are low on stock!", icon="⚠️")
+            for _, item in low_stock_items.iterrows():
+                st.error(
+                    f"**LOW STOCK ALERT: {item['Vegetable']} ({item['Category']})** — "
+                    f"Available Stock: **{item['Available Stock (kg)']:.2f} kg** "
+                    f"(Threshold: {item['Reorder Threshold (kg)']:.2f} kg | "
+                    f"Predicted Next Week: {item['Predicted Next Week (kg)']:.2f} kg | "
+                    f"Additional Stock Needed: **{item['Additional Stock Needed (kg)']:.2f} kg**)"
+                )
+        else:
+            st.success("✅ All vegetables currently have sufficient stock.")
+    else:
+        st.info("No stock records available to evaluate.")
+
     st.subheader("Inventory & Forecast Summary")
     if not summary_df.empty:
         dash_df = attach_category(
