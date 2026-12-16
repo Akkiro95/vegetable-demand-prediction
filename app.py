@@ -24,6 +24,7 @@ CATALOG_FILE = "veg_catalog.csv"
 BASE_WEEK_START_DATE = datetime(2026, 1, 5)
 MAX_LOGIN_ATTEMPTS = 5
 LOCKOUT_SECONDS = 60
+ADMIN_REFERRAL_CODE = "VEG-ADMIN-2026"
 
 VEGETABLE_CATALOG_20 = [
     {"Vegetable": "Carrots", "Category": "Root Vegetable", "Unit": "kg", "Reorder Threshold (kg)": 60.0, "Shelf Life (Days)": 14, "Cost (PHP/kg)": 65.0, "Batch Age (Days)": 2},
@@ -254,6 +255,17 @@ def log_activity(action: str, details: str, actor: str | None = None, role: str 
     )
     st.session_state.audit_logs = st.session_state.audit_logs[:500]
     save_activity_logs_to_disk(st.session_state.audit_logs)
+
+
+def get_deleted_accounts_df() -> pd.DataFrame:
+    if not st.session_state.audit_logs:
+        return pd.DataFrame(columns=["Timestamp", "Deleted By", "Role", "Details"])
+    df_l = pd.DataFrame(st.session_state.audit_logs)
+    del_df = df_l[df_l["Action"] == "Delete User"].copy()
+    if del_df.empty:
+        return pd.DataFrame(columns=["Timestamp", "Deleted By", "Role", "Details"])
+    del_df = del_df.rename(columns={"User": "Deleted By"})
+    return del_df[["Timestamp", "Deleted By", "Role", "Details"]].reset_index(drop=True)
 
 
 def apply_theme_css(mode: str) -> str:
@@ -785,7 +797,7 @@ def enrich_predictions_with_context(
 
 
 # =========================================================
-# 1. LOGIN & REGISTRATION PAGE (HASHED + PER-USER LOCKOUT)
+# 1. LOGIN & REGISTRATION PAGE (REFERRAL CODE GATE + LOCKOUT)
 # =========================================================
 if not st.session_state.logged_in:
     _, right_col = st.columns([8.5, 1.5])
@@ -794,7 +806,7 @@ if not st.session_state.logged_in:
 
     render_banner(
         "Vegetable Inventory Stock Management & Demand Prediction System",
-        "Protected by PBKDF2-SHA256 password hashing, per-account login lockout, and persistent storage.",
+        "Protected by PBKDF2-SHA256 password hashing, per-account login lockout, and Admin Referral Code control.",
     )
 
     tab_login, tab_reg = st.tabs(["Login", "Registration"])
@@ -863,32 +875,50 @@ if not st.session_state.logged_in:
                         st.error("Invalid username or password. Default accounts: admin / 123 or staff / 123.")
 
     with tab_reg:
+        st.caption("Public registration creates a **Staff** account by default. Registering as **Admin** requires a valid Admin Referral Code.")
         with st.form("register_form"):
             new_fullname = st.text_input("Full Name")
             new_username = st.text_input("New Username")
             new_password = st.text_input("New Password (min 4 chars)", type="password")
-            new_role = st.selectbox("Role", ["Staff", "Admin"])
+            account_type = st.selectbox("Account Role", ["Staff", "Admin (Requires Referral Code)"])
+            referral_code_input = st.text_input(
+                "Admin Referral Code (Required only if registering as Admin)",
+                type="password",
+                placeholder="Leave blank for Staff account",
+            )
             reg_submitted = st.form_submit_button("Register Account", type="primary")
             if reg_submitted:
                 clean_new_user = new_username.strip()
+                wants_admin = account_type.startswith("Admin")
+
                 if not new_fullname.strip() or not clean_new_user or not new_password:
                     st.warning("Please complete all required fields.")
                 elif len(new_password) < 4:
                     st.warning("Password must be at least 4 characters long.")
                 elif any(u["Username"].lower() == clean_new_user.lower() for u in st.session_state.users):
                     st.error("That username is already taken.")
+                elif wants_admin and not hmac.compare_digest(referral_code_input.strip(), ADMIN_REFERRAL_CODE):
+                    log_activity(
+                        "Blocked Admin Registration",
+                        f"Invalid Admin referral code attempt for username '{clean_new_user}'",
+                        actor=clean_new_user,
+                        role="Guest",
+                    )
+                    st.error("Invalid Admin Referral Code. You cannot create an Admin account without a valid code from the Admin.")
                 else:
+                    assigned_role = "Admin" if wants_admin else "Staff"
                     st.session_state.users.append(
-                        make_user_record(clean_new_user, new_password, new_fullname.strip(), new_role, "Active")
+                        make_user_record(clean_new_user, new_password, new_fullname.strip(), assigned_role, "Active")
                     )
                     save_users_to_disk(st.session_state.users)
                     log_activity(
                         "Register Account",
-                        f"Created persistent hashed account '{clean_new_user}' ({new_role})",
+                        f"Created persistent hashed account '{clean_new_user}' ({assigned_role})"
+                        + (" via Admin Referral Code" if wants_admin else ""),
                         actor=clean_new_user,
-                        role=new_role,
+                        role=assigned_role,
                     )
-                    st.success("Account created and saved to users.csv! You can now log in.")
+                    st.success(f"{assigned_role} account '{clean_new_user}' created and saved to users.csv! You can now log in.")
     st.stop()
 
 
@@ -1077,6 +1107,12 @@ elif menu == "1. Dashboard":
     else:
         st.info("No forecast rows available.")
 
+    deleted_accts_dash = get_deleted_accounts_df()
+    if not deleted_accts_dash.empty:
+        st.subheader("🗑️ Recent Deleted User Accounts")
+        for _, del_r in deleted_accts_dash.head(5).iterrows():
+            st.error(f"**{del_r['Timestamp']}** — {del_r['Details']}")
+
     st.subheader("Time-to-Time Activity & Audit Log (Staff & Admin)")
     if st.session_state.audit_logs:
         st.dataframe(pd.DataFrame(st.session_state.audit_logs).head(30), use_container_width=True)
@@ -1085,10 +1121,13 @@ elif menu == "1. Dashboard":
 
 
 # =========================================================
-# 2. USER MANAGEMENT (PERSISTENT USERS.CSV + ADMIN CONTROLS)
+# 2. USER MANAGEMENT (REFERRAL CODE + DELETED ACCOUNTS LOG)
 # =========================================================
 elif menu == "2. User Management":
-    render_banner("User Management", "Persistent user accounts (users.csv, PBKDF2-SHA256) and time-to-time activity log.")
+    render_banner("User Management", "Persistent user accounts (users.csv), Admin Referral Code, deleted user notices, and activity log.")
+
+    if is_admin:
+        st.info(f"🔑 **Admin Registration Referral Code:** `{ADMIN_REFERRAL_CODE}` *(Share only with authorized Admins)*")
 
     users_display = pd.DataFrame(
         [
@@ -1144,17 +1183,30 @@ elif menu == "2. User Management":
                         if not confirm_u_del:
                             st.warning("Please confirm before deleting.")
                         else:
+                            deleted_obj = next((u for u in st.session_state.users if u["Username"] == target_user), None)
+                            del_role = deleted_obj["Role"] if deleted_obj else "User"
                             st.session_state.users = [
                                 u for u in st.session_state.users if u["Username"] != target_user
                             ]
                             save_users_to_disk(st.session_state.users)
-                            log_activity("Delete User", f"Admin removed user '{target_user}' from users.csv")
-                            st.success(f"Deleted user '{target_user}'.")
+                            log_activity(
+                                "Delete User",
+                                f"Account '{target_user}' ({del_role}) was DELETED by Admin '{user['Username']}'",
+                            )
+                            st.error(f"🗑️ Account '{target_user}' ({del_role}) has been deleted and recorded in the Activity Log.")
                             st.rerun()
             else:
                 st.info("No removable user accounts available.")
     else:
         st.warning("🔒 Restricted: Logged in as **Staff**. Only **Admin** accounts can add or delete users.")
+
+    st.subheader("🗑️ Deleted User Accounts Record (Visible to Admin & Staff)")
+    deleted_accts_df = get_deleted_accounts_df()
+    if not deleted_accts_df.empty:
+        st.error(f"⚠️ {len(deleted_accts_df)} user account(s) have been deleted in recorded system history.")
+        st.dataframe(deleted_accts_df, use_container_width=True)
+    else:
+        st.info("No deleted user accounts recorded yet.")
 
     st.subheader("Time-to-Time Activity Log (Persistent Audit Trail)")
     if st.session_state.audit_logs:
@@ -1163,7 +1215,7 @@ elif menu == "2. User Management":
         with log_filter_col1:
             role_filter = st.selectbox("Filter by Role", ["All Roles", "Admin", "Staff", "Guest"], key="log_role_filter")
         with log_filter_col2:
-            search_log_txt = st.text_input("Search Activity / User / Details", placeholder="e.g. Stock Edit, Bell Pepper, admin...", key="log_search_txt")
+            search_log_txt = st.text_input("Search Activity / User / Details", placeholder="e.g. Delete User, Stock Edit, admin...", key="log_search_txt")
 
         if role_filter != "All Roles":
             log_df = log_df[log_df["Role"] == role_filter]
