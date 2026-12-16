@@ -1067,14 +1067,22 @@ elif menu == "6. Weekly Predictions":
         shortage = float(row["Additional Stock Needed (kg)"])
 
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Available Stock", f"{avail:.2f} kg")
-        c2.metric(
-            f"Predicted Demand (Week {next_wk})",
-            f"{pred_next:.2f} kg",
-            delta=f"{diff_wk:+.2f} kg ({pct_wk:+.1f}%) vs Week {last_wk}",
-        )
-        c3.metric("Additional Stock Needed", f"{shortage:.2f} kg")
-        c4.metric("Status", row["Status"])
+        with c1:
+            st.metric("Available Stock", f"{avail:.2f} kg")
+            st.caption("Available Stock")
+        with c2:
+            st.metric(
+                f"Predicted Demand (Week {next_wk})",
+                f"{pred_next:.2f} kg",
+                delta=f"{diff_wk:+.2f} kg ({pct_wk:+.1f}%) vs Week {last_wk}",
+            )
+            st.caption(f"Predicted Demand (Week {next_wk})")
+        with c3:
+            st.metric("Additional Stock Needed", f"{shortage:.2f} kg")
+            st.caption("Additional Stock Needed")
+        with c4:
+            st.metric("Status", row["Status"])
+            st.caption("Status")
 
         if diff_wk > 0:
             st.info(
@@ -1299,9 +1307,15 @@ elif menu == "9. Analytics & Reports":
 
         st.subheader("Linear Regression Model Evaluation Metrics")
         m1, m2, m3 = st.columns(3)
-        m1.metric("MAE (Mean Absolute Error)", f"{mae_val:.2f} kg")
-        m2.metric("RMSE (Root Mean Squared Error)", f"{rmse_val:.2f} kg")
-        m3.metric("R² Score", f"{r2_val:.4f}")
+        with m1:
+            st.metric("MAE (Mean Absolute Error)", f"{mae_val:.2f} kg")
+            st.caption("MAE (Mean Absolute Error)")
+        with m2:
+            st.metric("RMSE (Root Mean Squared Error)", f"{rmse_val:.2f} kg")
+            st.caption("RMSE (Root Mean Squared Error)")
+        with m3:
+            st.metric("R² Score", f"{r2_val:.4f}")
+            st.caption("R² Score")
 
         selected_scatter_vegs = st.multiselect(
             "Filter Vegetable Names in Scatter Plots",
